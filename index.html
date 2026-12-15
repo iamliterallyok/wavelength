@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Analog Odometer Semicircle (0–10)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 65%, #1e293b, var(--bg) 75%);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+      position: relative;
+    }
+
+    /* Default: upright wide/landscape screen */
+    .screen {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100dvh;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      align-items: center;
+      justify-items: center;
+      padding: clamp(10px, 2.5vh, 24px) clamp(16px, 4vw, 40px);
+    }
+
+    /* Rotate whole screen sideways on portrait viewports so turning phone isn't even needed,
+       or matches sideways orientation cleanly */
+    @media (orientation: portrait) {
+      .screen {
+        width: 100dvh;
+        height: 100vw;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%) rotate(90deg);
+        transform-origin: center center;
+      }
+    }
+
+    .top-bar {
+      width: 100%;
+      max-width: 960px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      z-index: 2;
+    }
+
+    .title {
+      font-size: clamp(0.85rem, 2vw, 1.1rem);
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .value-readout {
+      font-variant-numeric: tabular-nums;
+      font-size: clamp(1.6rem, 4.5vh, 2.6rem);
+      font-weight: 700;
+      line-height: 1;
+    }
+
+    .value-readout span {
+      font-size: 0.55em;
+      font-weight: 500;
+      color: var(--muted);
+      margin-left: 0.25rem;
+    }
+
+    .gauge-stage {
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    svg {
+      width: 100%;
+      height: 100%;
+      max-width: 100%;
+      max-height: 100%;
+      overflow: visible;
+      display: block;
+    }
+
+    .tick-label {
+      font-size: 16px;
+      font-weight: 700;
+      fill: var(--muted);
+      text-anchor: middle;
+      dominant-baseline: middle;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tick-label.active {
+      fill: var(--text);
+    }
+
+    .odometer-drum {
+      display: inline-flex;
+      align-items: center;
+      background: #090d16;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 12px;
+      padding: 6px 10px;
+      box-shadow: inset 0 4px 12px rgba(0, 0, 0, 0.8);
+      gap: 4px;
+      z-index: 2;
+    }
+
+    .digit-slot {
+      width: 32px;
+      height: 44px;
+      overflow: hidden;
+      position: relative;
+      border-radius: 6px;
+      background: linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0.72) 0%,
+        rgba(255, 255, 255, 0.05) 50%,
+        rgba(0, 0, 0, 0.72) 100%
+      );
+    }
+
+    .digit-strip {
+      display: flex;
+      flex-direction: column;
+      transform: translateY(0px);
+      will-change: transform;
+    }
+
+    .digit-cell {
+      height: 44px;
+      line-height: 44px;
+      text-align: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 26px;
+      font-weight: 700;
+      color: #f8fafc;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .knob-group {
+      cursor: grab;
+    }
+
+    .knob-group:active {
+      cursor: grabbing;
+    }
+
+    .knob-outer {
+      transition: filter 0.12s ease;
+    }
+
+    .knob-group:hover .knob-outer,
+    .knob-group.dragging .knob-outer {
+      filter: brightness(1.15);
+    }
+  </style>
+</head>
+<body>
+  <main class="screen" id="screen">
+    <div class="top-bar">
+      <div class="title">Wavelength Scale</div>
+      <div class="value-readout" id="readout">0<span>/ 10</span></div>
+    </div>
+
+    <div class="gauge-stage">
+      <svg id="gauge" viewBox="0 0 600 320" preserveAspectRatio="xMidYMid meet" aria-label="Analog odometer semicircle gauge from 0 to 10">
+        <defs>
+          <linearGradient id="spectrumGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#ef4444" />
+            <stop offset="28%" stop-color="#f97316" />
+            <stop offset="52%" stop-color="#eab308" />
+            <stop offset="76%" stop-color="#84cc16" />
+            <stop offset="100%" stop-color="#22c55e" />
+          </linearGradient>
+
+          <filter id="knobShadow" x="-40%" y="-40%" width="180%" height="180%">
+            <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#000000" flood-opacity="0.6" />
+          </filter>
+        </defs>
+
+        <path
+          id="bgArc"
+          fill="none"
+          stroke="rgba(255, 255, 255, 0.12)"
+          stroke-width="24"
+          stroke-linecap="round"
+        />
+
+        <path
+          id="activeArc"
+          fill="none"
+          stroke="url(#spectrumGrad)"
+          stroke-width="24"
+          stroke-linecap="round"
+        />
+
+        <g id="ticks"></g>
+
+        <g id="needleGroup">
+          <polygon id="needle" points="0,0 0,0 0,0" fill="#f8fafc" opacity="0.92" />
+          <circle cx="300" cy="275" r="13" fill="#1e293b" stroke="#cbd5e1" stroke-width="3" />
+          <circle cx="300" cy="275" r="4.5" fill="#f8fafc" />
+        </g>
+
+        <g id="knob" class="knob-group" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0" aria-label="Gauge value from 0 to 10">
+          <circle class="knob-outer" cx="0" cy="0" r="22" fill="#0f172a" stroke="#f8fafc" stroke-width="3.5" filter="url(#knobShadow)" />
+          <circle id="knobInner" cx="0" cy="0" r="10" fill="#ef4444" />
+        </g>
+      </svg>
+    </div>
+
+    <div class="odometer-drum" aria-hidden="true">
+      <div class="digit-slot"><div class="digit-strip" id="drumTens"></div></div>
+      <div class="digit-slot"><div class="digit-strip" id="drumOnes"></div></div>
+    </div>
+  </main>
+
+  <script>
+    const VB_W = 600;
+    const VB_H = 320;
+    const CX = 300;
+    const CY = 275;
+    const R = 225;
+    const MIN_VAL = 0;
+    const MAX_VAL = 10;
+    const DIGIT_H = 44;
+
+    const screenEl = document.getElementById("screen");
+    const svg = document.getElementById("gauge");
+    const bgArc = document.getElementById("bgArc");
+    const activeArc = document.getElementById("activeArc");
+    const ticksGroup = document.getElementById("ticks");
+    const needle = document.getElementById("needle");
+    const knob = document.getElementById("knob");
+    const knobInner = document.getElementById("knobInner");
+    const readout = document.getElementById("readout");
+
+    const drumTens = document.getElementById("drumTens");
+    const drumOnes = document.getElementById("drumOnes");
+
+    let currentValue = 0;
+    let isDragging = false;
+
+    function isRotatedSideways() {
+      return window.matchMedia("(orientation: portrait)").matches;
+    }
+
+    function valueToAngle(val) {
+      const t = (val - MIN_VAL) / (MAX_VAL - MIN_VAL);
+      return Math.PI * (1 - t);
+    }
+
+    function angleToValue(angle) {
+      const clamped = Math.max(0, Math.min(Math.PI, angle));
+      const t = 1 - clamped / Math.PI;
+      return MIN_VAL + t * (MAX_VAL - MIN_VAL);
+    }
+
+    function polarToCartesian(cx, cy, r, angleRad) {
+      return {
+        x: cx + r * Math.cos(angleRad),
+        y: cy - r * Math.sin(angleRad)
+      };
+    }
+
+    function describeArc(startVal, endVal, radius = R) {
+      const startAngle = valueToAngle(startVal);
+      const endAngle = valueToAngle(endVal);
+      const start = polarToCartesian(CX, CY, radius, startAngle);
+      const end = polarToCartesian(CX, CY, radius, endAngle);
+      const sweepFlag = endAngle < startAngle ? 1 : 0;
+      const delta = Math.abs(endAngle - startAngle);
+      const largeArcFlag = delta > Math.PI ? 1 : 0;
+      return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${radius} ${radius} 0 ${largeArcFlag} ${sweepFlag} ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+    }
+
+    function getColorForValue(val) {
+      const t = Math.max(0, Math.min(1, val / MAX_VAL));
+      let r, g, b;
+      if (t < 0.5) {
+        const k = t / 0.5;
+        r = Math.round(239 + (234 - 239) * k);
+        g = Math.round(68 + (179 - 68) * k);
+        b = Math.round(68 + (8 - 68) * k);
+      } else {
+        const k = (t - 0.5) / 0.5;
+        r = Math.round(234 + (34 - 234) * k);
+        g = Math.round(179 + (197 - 179) * k);
+        b = Math.round(8 + (94 - 8) * k);
+      }
+      return `rgb(${r}, ${g}, ${b})`;
+    }
+
+    function buildDigitStrip(container) {
+      for (let i = 0; i <= 10; i++) {
+        const cell = document.createElement("div");
+        cell.className = "digit-cell";
+        cell.textContent = String(i % 10);
+        container.appendChild(cell);
+      }
+    }
+
+    buildDigitStrip(drumTens);
+    buildDigitStrip(drumOnes);
+
+    const tickLabels = [];
+    for (let v = 0; v <= 10; v++) {
+      const angle = valueToAngle(v);
+      const outerR = R - 18;
+      const innerR = outerR - 14;
+
+      const p1 = polarToCartesian(CX, CY, outerR, angle);
+      const p2 = polarToCartesian(CX, CY, innerR, angle);
+
+      const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      line.setAttribute("x1", p1.x.toFixed(2));
+      line.setAttribute("y1", p1.y.toFixed(2));
+      line.setAttribute("x2", p2.x.toFixed(2));
+      line.setAttribute("y2", p2.y.toFixed(2));
+      line.setAttribute("stroke", "rgba(248, 250, 252, 0.6)");
+      line.setAttribute("stroke-width", "2.5");
+      ticksGroup.appendChild(line);
+
+      const labelR = innerR - 18;
+      const lp = polarToCartesian(CX, CY, labelR, angle);
+      const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      text.className.baseVal = "tick-label";
+      text.setAttribute("x", lp.x.toFixed(2));
+      text.setAttribute("y", lp.y.toFixed(2));
+      text.textContent = String(v);
+      ticksGroup.appendChild(text);
+      tickLabels.push({ value: v, el: text });
+    }
+
+    bgArc.setAttribute("d", describeArc(0, 10));
+
+    function updateOdometer(intVal) {
+      const tensPos = intVal === 10 ? 1 : 0;
+      const onesPos = intVal % 10;
+      drumTens.style.transform = `translateY(${-tensPos * DIGIT_H}px)`;
+      drumOnes.style.transform = `translateY(${-onesPos * DIGIT_H}px)`;
+    }
+
+    function render(rawVal, snapToInt = true) {
+      const clamped = Math.max(MIN_VAL, Math.min(MAX_VAL, rawVal));
+      const intVal = Math.round(clamped);
+      const visualVal = snapToInt ? intVal : clamped;
+      currentValue = intVal;
+
+      const angle = valueToAngle(visualVal);
+      const knobPos = polarToCartesian(CX, CY, R, angle);
+      const activeColor = getColorForValue(visualVal);
+
+      if (visualVal <= 0.001) {
+        activeArc.setAttribute("d", "");
+      } else {
+        activeArc.setAttribute("d", describeArc(0, visualVal));
+      }
+
+      const tip = polarToCartesian(CX, CY, R - 38, angle);
+      const perp1 = angle + Math.PI / 2;
+      const perp2 = angle - Math.PI / 2;
+      const baseW = 6.5;
+      const b1x = CX + baseW * Math.cos(perp1);
+      const b1y = CY - baseW * Math.sin(perp1);
+      const b2x = CX + baseW * Math.cos(perp2);
+      const b2y = CY - baseW * Math.sin(perp2);
+      needle.setAttribute(
+        "points",
+        `${tip.x.toFixed(2)},${tip.y.toFixed(2)} ${b1x.toFixed(2)},${b1y.toFixed(2)} ${b2x.toFixed(2)},${b2y.toFixed(2)}`
+      );
+
+      knob.setAttribute("transform", `translate(${knobPos.x.toFixed(2)}, ${knobPos.y.toFixed(2)})`);
+      knobInner.setAttribute("fill", activeColor);
+      knob.setAttribute("aria-valuenow", String(intVal));
+
+      for (const item of tickLabels) {
+        item.el.classList.toggle("active", item.value === intVal);
+      }
+
+      readout.innerHTML = `${intVal}<span>/ 10</span>`;
+      updateOdometer(intVal);
+    }
+
+    // Map screen pointer coordinates into unrotated .screen local coordinates
+    function screenToLocal(clientX, clientY) {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      if (!isRotatedSideways()) {
+        return { x: clientX, y: clientY, width: vw, height: vh };
+      }
+      // For rotate(90deg) centered at (vw/2, vh/2):
+      // Local width = vh, Local height = vw
+      const localW = vh;
+      const localH = vw;
+      const localX = clientY - (vh - localW) / 2;
+      const localY = (vw - clientX) - (vw - localH) / 2;
+      return { x: localX, y: localY, width: localW, height: localH };
+    }
+
+    function clientToValue(clientX, clientY) {
+      const loc = screenToLocal(clientX, clientY);
+      const svgRect = svg.getBoundingClientRect();
+
+      // Compute SVG bounds inside local unrotated space
+      const stageRect = svg.parentElement.getBoundingClientRect();
+      let boxW, boxH, boxLeft, boxTop;
+      if (!isRotatedSideways()) {
+        boxW = stageRect.width;
+        boxH = stageRect.height;
+        boxLeft = stageRect.left;
+        boxTop = stageRect.top;
+      } else {
+        boxW = stageRect.height;
+        boxH = stageRect.width;
+        const topLoc = screenToLocal(stageRect.right, stageRect.top);
+        boxLeft = topLoc.x;
+        boxTop = topLoc.y;
+      }
+
+      const scale = Math.min(boxW / VB_W, boxH / VB_H);
+      const renderedW = VB_W * scale;
+      const renderedH = VB_H * scale;
+      const offsetX = boxLeft + (boxW - renderedW) / 2;
+      const offsetY = boxTop + (boxH - renderedH) / 2;
+
+      const x = (loc.x - offsetX) / scale;
+      const y = (loc.y - offsetY) / scale;
+
+      const dx = x - CX;
+      const dy = CY - y;
+      let angle = Math.atan2(dy, dx);
+
+      if (angle < 0) {
+        angle = dx < 0 ? Math.PI : 0;
+      }
+
+      return angleToValue(angle);
+    }
+
+    function startDrag(e) {
+      e.preventDefault();
+      isDragging = true;
+      knob.classList.add("dragging");
+      const pt = e.touches ? e.touches[0] : e;
+      render(clientToValue(pt.clientX, pt.clientY), true);
+    }
+
+    function moveDrag(e) {
+      if (!isDragging) return;
+      const pt = e.touches ? e.touches[0] : e;
+      render(clientToValue(pt.clientX, pt.clientY), true);
+    }
+
+    function endDrag() {
+      if (!isDragging) return;
+      isDragging = false;
+      knob.classList.remove("dragging");
+      render(currentValue, true);
+    }
+
+    knob.addEventListener("mousedown", startDrag);
+    knob.addEventListener("touchstart", startDrag, { passive: false });
+
+    svg.addEventListener("mousedown", (e) => {
+      if (e.target.closest("#knob")) return;
+      startDrag(e);
+    });
+    svg.addEventListener("touchstart", (e) => {
+      if (e.target.closest("#knob")) return;
+      startDrag(e);
+    }, { passive: false });
+
+    window.addEventListener("mousemove", moveDrag);
+    window.addEventListener("touchmove", moveDrag, { passive: false });
+    window.addEventListener("mouseup", endDrag);
+    window.addEventListener("touchend", endDrag);
+
+    knob.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+        e.preventDefault();
+        render(currentValue + 1, true);
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+        e.preventDefault();
+        render(currentValue - 1, true);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        render(MIN_VAL, true);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        render(MAX_VAL, true);
+      }
+    });
+
+    render(4, true);
+  </script>
+</body>
+</html>
